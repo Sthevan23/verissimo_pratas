@@ -139,6 +139,16 @@ export function AdminProducts({ area = 'available' }: AdminProductsProps) {
   }, [syncFromServer])
 
   const publishNow = async () => {
+    const pendingIds = getUnpublishedProductIds()
+    if (pendingIds.length > 0) {
+      const names = getDatabase()
+        .products.filter((p) => pendingIds.includes(p.id))
+        .map((p) => `- ${p.name}`)
+        .join('\n')
+      if (!window.confirm(`Estes produtos ainda não estão no site e vão ser publicados:\n${names}\n\nPublicar?`)) {
+        return
+      }
+    }
     setSyncing(true)
     const result = await publishCatalogToServer()
     refresh()

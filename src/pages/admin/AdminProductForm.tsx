@@ -8,13 +8,14 @@ import {
   saveProduct,
   publishCatalogToServer,
   hydrateCatalogFromServer,
+  getUnpublishedProductIds,
 } from '../../services/adminStore'
 import { getDatabase } from '../../services/adminStore'
 import { useAdminToast } from '../../context/AdminToastContext'
 import { calcMargin, slugify } from '../../context/AdminToastContext'
 import { compressImageFile, updateRemoteProductInventory, uploadProductFile } from '../../services/remoteCatalog'
 import { formatProductOptions, parseProductOptions } from '../../utils/productOptions'
-import { normalizeProductCategory } from '../../utils/productCategory'
+import { categoryMismatchWarning, normalizeProductCategory } from '../../utils/productCategory'
 import type { AdminProduct } from '../../types/admin'
 import type { CategorySlug } from '../../types'
 
@@ -248,6 +249,23 @@ export function AdminProductForm() {
       showToast('Adicione pelo menos uma foto.', 'error')
       return
     }
+    const mismatch = categoryMismatchWarning(product.name, String(product.category))
+    if (mismatch && !window.confirm(`${mismatch}\n\nSalvar mesmo assim?`)) {
+      return
+    }
+    if (!continueEditing) {
+      const others = getUnpublishedProductIds().filter((id) => id !== product.id)
+      if (others.length > 0) {
+        const names = getDatabase()
+          .products.filter((p) => others.includes(p.id))
+          .map((p) => `- ${p.name}`)
+          .join('\n')
+        const ok = window.confirm(
+          `Ao publicar, também sobem ${others.length} produto(s) que ainda não estão no site:\n${names}\n\nPublicar todos?`
+        )
+        if (!ok) return
+      }
+    }
     setSaving(true)
     try {
       // saveProduct garante slug único (evita abrir outro produto no site)
@@ -361,6 +379,11 @@ export function AdminProductForm() {
                 <select className="admin-input" value={product.category} onChange={(e) => update('category', e.target.value as CategorySlug)}>
                   {categories.map((c) => <option key={c.id} value={c.slug}>{c.name}</option>)}
                 </select>
+                {categoryMismatchWarning(product.name, String(product.category)) && (
+                  <p className="mt-1 text-xs text-amber-700" role="alert">
+                    {categoryMismatchWarning(product.name, String(product.category))}
+                  </p>
+                )}
               </div>
               <div>
                 <label className="admin-label">Subcategoria</label>
