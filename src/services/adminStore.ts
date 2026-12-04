@@ -291,7 +291,55 @@ export function getDatabase(): AdminDatabase {
 }
 
 export function saveDatabase(db: AdminDatabase): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(db))
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(db))
+  } catch (e) {
+    // Navegador sem espaço (fotos grandes em data URL): não perder o que foi digitado em silêncio.
+    console.error('Falha ao gravar no navegador', e)
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('verissimo-storage-full'))
+  }
+}
+
+// ─── Pendências de envio ao servidor ───
+// Enquanto houver alteração local que o servidor ainda não recebeu, a flag fica ligada.
+// Ela sobrevive a recarregar a página, e o painel tenta enviar de novo sozinho.
+const PENDING_PUBLISH_KEY = 'verissimo-pending-publish'
+export const PENDING_PUBLISH_EVENT = 'verissimo-pending-publish-changed'
+
+export function hasPendingPublish(): boolean {
+  try {
+    return localStorage.getItem(PENDING_PUBLISH_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function setPendingPublish(value: boolean): void {
+  try {
+    if (value) localStorage.setItem(PENDING_PUBLISH_KEY, '1')
+    else localStorage.removeItem(PENDING_PUBLISH_KEY)
+  } catch {
+    /* sem storage: segue sem a flag */
+  }
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(PENDING_PUBLISH_EVENT))
+}
+
+let pendingRetryStarted = false
+/** Chamar uma vez no painel admin: reenvia pendências ao voltar a conexão e a cada 30s. */
+export function startPendingPublishRetry(): void {
+  if (pendingRetryStarted || typeof window === 'undefined') return
+  pendingRetryStarted = true
+  const retry = () => {
+    if (hasPendingPublish() && isAdminLoggedIn()) void publishCatalogToServer()
+  }
+  window.addEventListener('online', retry)
+  window.setInterval(retry, 30_000)
+  window.addEventListener('beforeunload', (e) => {
+    if (hasPendingPublish()) {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+  })
 }
 
 export function addAudit(action: string, entity: string, entityId: string, details: string): void {
@@ -462,6 +510,7 @@ async function publishCatalogToServerNow(): Promise<{
       settings: db.settings,
     })
     if (pub.ok) {
+      setPendingPublish(false)
       await hydrateCatalogFromServer({ mergeLocal: true })
       writeServerProductIds(getDatabase().products.filter((p) => p.status !== 'archived'))
       return {
@@ -470,11 +519,13 @@ async function publishCatalogToServerNow(): Promise<{
         orphanImages: pub.orphanImages,
       }
     }
+    setPendingPublish(true)
     return {
       ok: false,
-      error: 'Servidor não aceitou o catálogo. Faça login de novo e clique em Publicar no site.',
+      error: 'Servidor não aceitou o catálogo. Suas alterações ficaram salvas neste navegador e serão reenviadas.',
     }
   } catch (e) {
+    setPendingPublish(true)
     return { ok: false, error: e instanceof Error ? e.message : 'Erro ao publicar' }
   }
 }
@@ -485,6 +536,7 @@ export function publishCatalogToServer(): Promise<{
   linkedImages?: number
   orphanImages?: number
 }> {
+  setPendingPublish(true)
   const publish = () => publishCatalogToServerNow()
   const current = catalogPublishQueue.then(publish, publish)
   catalogPublishQueue = current.then(() => undefined, () => undefined)

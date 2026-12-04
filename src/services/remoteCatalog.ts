@@ -38,10 +38,12 @@ export async function pushCatalogToServer(payload: {
 }): Promise<{ ok: boolean; linkedImages?: number; orphanImages?: number }> {
   if (!isAdminLoggedIn()) return { ok: false }
   try {
+    // Sem limite, uma conexão ruim deixava o painel "publicando" para sempre.
     const res = await adminFetch('/api/catalog.php', {
       method: 'POST',
       headers: writeHeaders(),
       body: JSON.stringify({ ...payload, replaceProducts: true }),
+      signal: AbortSignal.timeout(45_000),
     })
     if (res.status === 401) return { ok: false }
     if (!res.ok) return { ok: false }
